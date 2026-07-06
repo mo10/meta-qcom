@@ -16,7 +16,9 @@ COMPATIBLE_MACHINE:mdm9640 = "mdm9640"
 DEPENDS += "mkbootimg-native dtbtool-native libgcc dtc-native"
 
 # Base paths
-SRC_URI   =  "git://github.com/Biktorgj/quectel_eg25_kernel.git;protocol=https;branch=linux-3.18.140"
+SRC_URI   =  "git://github.com/Biktorgj/quectel_eg25_kernel.git;protocol=https;branch=linux-3.18.140 \
+			  file://0001-dts-mdm9607-fix-adsp-reserved-memory-size.patch \
+			  file://0001-dts-mdm9607-disable-rt5616-codec.patch"
 SRCREV = "${AUTOREV}"
 S = "${WORKDIR}/git"
 

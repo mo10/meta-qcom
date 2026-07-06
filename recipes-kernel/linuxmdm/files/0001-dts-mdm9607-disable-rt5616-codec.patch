@@ -1,0 +1,10 @@
+diff --git a/arch/arm/boot/dts/qcom/mdm9607.dtsi b/arch/arm/boot/dts/qcom/mdm9607.dtsi
+--- a/arch/arm/boot/dts/qcom/mdm9607.dtsi
++++ b/arch/arm/boot/dts/qcom/mdm9607.dtsi
+@@ -894,6 +894,7 @@
+ 		rt5616_codec@1b{
+ 			compatible = "realtek,rt5616";
+ 			reg = <0x1b>;
++			status = "disabled";
+ 		};
+ 	};
