@@ -34,6 +34,10 @@ aud_setting=$(echo $?)
 /usr/bin/oqticonf -n
 rndis_setting=$(echo $?)
 
+adb_setting=1
+aud_setting=1
+rndis_setting=1
+
 GADGET_FUNC="diag,serial,rmnet"
 if [ "$adb_setting" = "1" ];
 then 
