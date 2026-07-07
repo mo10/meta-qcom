@@ -4,6 +4,7 @@
 #include "adspfw.h"
 #include "atfwd.h"
 #include "audio.h"
+#include "config.h"
 #include "devices.h"
 #include "ipc.h"
 #include "logger.h"
@@ -44,19 +45,7 @@ uint32_t get_curr_timestamp() {
 }
 
 int is_adb_enabled() {
-  int fd;
-  char buff[32];
-  fd = open("/dev/mtdblock12", O_RDONLY);
-  if (fd < 0) {
-    logger(MSG_ERROR, "%s: Error opening the misc partition \n", __func__);
-    return 1;
-  }
-  lseek(fd, 64, SEEK_SET);
-  if (read(fd, buff, sizeof(PERSIST_ADB_ON_MAGIC)) <= 0) {
-    logger(MSG_ERROR, "%s: Error reading ADB state \n", __func__);
-  }
-  close(fd);
-  if (strcmp(buff, PERSIST_ADB_ON_MAGIC) == 0) {
+  if (is_persistent_adb_enabled()) {
     logger(MSG_DEBUG, "%s: Persistent ADB is enabled\n", __func__);
     return 1;
   }
@@ -66,43 +55,11 @@ int is_adb_enabled() {
 }
 
 void store_adb_setting(bool en) {
-  char buff[32];
-  memset(buff, 0, 32);
-
-  int fd;
-  if (en) { // Store the magic string in the second block of the misc partition
-    logger(MSG_WARN, "Enabling persistent ADB\n");
-    strncpy(buff, PERSIST_ADB_ON_MAGIC, 32);
-  } else {
-    logger(MSG_WARN, "Disabling persistent ADB\n");
-  }
-  fd = open("/dev/mtdblock12", O_RDWR);
-  if (fd < 0) {
-    logger(MSG_ERROR, "%s: Error opening misc partition to set adb flag \n",
-           __func__);
-    return;
-  }
-  lseek(fd, 64, SEEK_SET);
-  if (write(fd, &buff, sizeof(buff)) < 0) {
-    logger(MSG_ERROR, "%s: Error writing the ADB flag \n", __func__);
-  }
-  close(fd);
+  set_persistent_adb(en);
 }
 
 int get_audio_mode() {
-  int fd;
-  char buff[32];
-  fd = open("/dev/mtdblock12", O_RDONLY);
-  if (fd < 0) {
-    logger(MSG_ERROR, "%s: Error opening the misc partition \n", __func__);
-    return AUDIO_MODE_I2S;
-  }
-  lseek(fd, 96, SEEK_SET);
-  if (read(fd, buff, strlen(PERSIST_USB_AUD_MAGIC)) <= 0) {
-    logger(MSG_ERROR, "%s: Error reading USB audio state \n", __func__);
-  }
-  close(fd);
-  if (strcmp(buff, PERSIST_USB_AUD_MAGIC) == 0) {
+  if (get_configured_audio_output_mode() == AUDIO_MODE_USB) {
     logger(MSG_INFO, "%s: Persistent USB audio is enabled\n", __func__);
     return AUDIO_MODE_USB;
   }
@@ -112,28 +69,13 @@ int get_audio_mode() {
 }
 
 void store_audio_output_mode(uint8_t mode) {
-  char buff[32];
-  memset(buff, 0, 32);
-  int fd;
-  if (mode == AUDIO_MODE_USB) { // Store the magic string in the second block of
-                                // the misc partition
+  if (mode == AUDIO_MODE_USB) {
     logger(MSG_WARN, "Enabling USB Audio\n");
-    strncpy(buff, PERSIST_USB_AUD_MAGIC, 32);
   } else {
     logger(MSG_WARN, "Disabling USB audio\n");
+    mode = AUDIO_MODE_I2S;
   }
-  fd = open("/dev/mtdblock12", O_RDWR);
-  if (fd < 0) {
-    logger(MSG_ERROR,
-           "%s: Error opening misc partition to set audio output flag \n",
-           __func__);
-    return;
-  }
-  lseek(fd, 96, SEEK_SET);
-  if (write(fd, &buff, sizeof(buff)) < 0) {
-    logger(MSG_ERROR, "%s: Error writing USB audio flag \n", __func__);
-  }
-  close(fd);
+  set_configured_audio_output_mode(mode);
 }
 
 void reset_usb_port() {
@@ -169,9 +111,9 @@ void restart_usb_stack() {
     logger(MSG_ERROR, "%s: Error enabling USB \n", __func__);
   }
 
-  // Switch between I2S and usb audio depending on the misc partition setting
+  // Switch between I2S and usb audio depending on the stored setting
   set_output_device(get_audio_mode());
-  // Enable or disable ADB depending on the misc partition setting
+  // Enable or disable ADB depending on the stored setting
   set_adb_runtime(is_adb_enabled());
 
   // ADB should start when usb is available

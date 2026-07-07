@@ -28,6 +28,8 @@ struct config_prototype {
   uint8_t callwait_autohangup;
   uint8_t automatic_call_recording;
   uint8_t dump_network_tables;
+  uint8_t persistent_adb;
+  uint8_t audio_output_mode;
   bool first_boot;
   uint8_t allow_internal_modem_connectivity;
   uint8_t apn_auth_method; // 0 none, 1 PAP, 2 CHAP
@@ -90,6 +92,13 @@ uint8_t use_persistent_logging();
 void set_persistent_logging(bool en);
 char *get_openqti_logfile();
 char *get_default_logpath();
+
+/* USB configuration */
+uint8_t is_persistent_adb_enabled();
+void set_persistent_adb(bool en);
+uint8_t get_configured_audio_output_mode();
+void set_configured_audio_output_mode(uint8_t mode);
+
 /* Is first boot? */
 bool is_first_boot();
 void clear_ifrst_boot_flag();

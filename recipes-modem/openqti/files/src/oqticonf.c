@@ -2,36 +2,17 @@
 
 #include <errno.h>
 #include <string.h>
-#include <sys/file.h>
 #include <unistd.h>
 
+#include "audio.h"
 #include "config.h"
 #include "logger.h"
 #include "openqti.h"
 
-#define ADB_EN_MAGIC "persistent_adb_on"
-#define PERSIST_USB_AUD_MAGIC "persistent_usbaudio_on"
-
 void logger(uint8_t level, char *format, ...) {}
 
 uint8_t adb_state(void) {
-  int fd;
-  char buff[32];
-  fd = open("/dev/mtdblock12", O_RDONLY);
-  if (fd < 0) {
-    fprintf(stderr,"Error opening misc partition to read adb flag \n");
-    return 1;
-  }
-  
-  lseek(fd, 64, SEEK_SET);
-  if (read(fd, buff, sizeof(ADB_EN_MAGIC)) < 0) {
-    fprintf(stdout, "Can't read ADB state, forcing ADB on\n");
-    close(fd);
-    return 1;
-  }
-
-  close(fd);
-  if (strcmp(buff, ADB_EN_MAGIC) == 0) {
+  if (is_persistent_adb_enabled()) {
     fprintf(stdout, "Persistent ADB is enabled\n");
     return 1;
   }
@@ -41,21 +22,7 @@ uint8_t adb_state(void) {
 }
 
 uint8_t usb_audio_state(void) {
-  int fd;
-  char buff[32];
-  fd = open("/dev/mtdblock12", O_RDONLY);
-  if (fd < 0) {
-    fprintf(stderr,"Error opening misc partition to read audio flag \n");
-    return 0;
-  }
-  lseek(fd, 96, SEEK_SET);
-  if (read(fd, buff, sizeof(PERSIST_USB_AUD_MAGIC)) < 0) {
-    fprintf(stdout, "Can't read from the misc partition, disabling USB audio\n");
-    close(fd);
-    return 0;
-  }
-  close(fd);
-  if (strcmp(buff, PERSIST_USB_AUD_MAGIC) == 0) {
+  if (get_configured_audio_output_mode() == AUDIO_MODE_USB) {
     fprintf(stdout, "USB Audio is enabled\n");
     return 1;
   }

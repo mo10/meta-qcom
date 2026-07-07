@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+#include "audio.h"
 #include "config.h"
 #include "logger.h"
 
@@ -57,6 +58,8 @@ int set_initial_config() {
   settings->automatic_call_recording = 0;
   settings->allow_internal_modem_connectivity = 0;
   settings->dump_network_tables = 0;
+  settings->persistent_adb = 1;
+  settings->audio_output_mode = AUDIO_MODE_USB;
   settings->first_boot = false;
   snprintf(settings->user_name, MAX_NAME_SZ, "Admin");
   snprintf(settings->modem_name, MAX_NAME_SZ, "Modem");
@@ -129,6 +132,16 @@ int parse_line(char *buf) {
 
   if (strcmp(setting, "dump_network_tables") == 0) {
     settings->dump_network_tables = atoi(value);
+    return 1;
+  }
+
+  if (strcmp(setting, "persistent_adb") == 0) {
+    settings->persistent_adb = atoi(value);
+    return 1;
+  }
+
+  if (strcmp(setting, "audio_output_mode") == 0) {
+    settings->audio_output_mode = atoi(value);
     return 1;
   }
 
@@ -261,6 +274,8 @@ int write_settings_to_storage() {
   fprintf(fp, "signal_tracking_notify_downgrade=%i\n", settings->signal_tracking_notify_downgrade);
   fprintf(fp, "signal_tracking_notify_cell_change=%i\n", settings->signal_tracking_notify_cell_change);
   fprintf(fp, "dump_network_tables=%i\n", settings->dump_network_tables);
+  fprintf(fp, "persistent_adb=%i\n", settings->persistent_adb);
+  fprintf(fp, "audio_output_mode=%i\n", settings->audio_output_mode);
   fprintf(fp, "callwait_autohangup=%i\n", settings->callwait_autohangup);
   fprintf(fp, "automatic_call_recording=%i\n",
           settings->automatic_call_recording);
@@ -375,6 +390,26 @@ bool is_first_boot() { return settings->first_boot; }
 void clear_ifrst_boot_flag() { settings->first_boot = false; }
 
 uint8_t use_persistent_logging() { return settings->persistent_logging; }
+
+uint8_t is_persistent_adb_enabled() { return settings->persistent_adb; }
+
+void set_persistent_adb(bool en) {
+  if (en) {
+    logger(MSG_WARN, "Enabling persistent ADB\n");
+    settings->persistent_adb = 1;
+  } else {
+    logger(MSG_WARN, "Disabling persistent ADB\n");
+    settings->persistent_adb = 0;
+  }
+  write_settings_to_storage();
+}
+
+uint8_t get_configured_audio_output_mode() { return settings->audio_output_mode; }
+
+void set_configured_audio_output_mode(uint8_t mode) {
+  settings->audio_output_mode = mode;
+  write_settings_to_storage();
+}
 
 char *get_openqti_logfile() {
   if (settings->persistent_logging)
