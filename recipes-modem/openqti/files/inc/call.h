@@ -379,6 +379,8 @@ uint8_t send_voice_call_status_event(int usbfd, uint16_t transaction_id,
                                      uint8_t call_direction,
                                      uint8_t call_state);
 void send_dummy_call_established(int usbfd, uint16_t transaction_id);
+uint8_t handle_voice_service_call_status(uint8_t source, void *bytes,
+                                         size_t len, int adspfd, int usbfd);
 uint8_t call_service_handler(uint8_t source, void *bytes, size_t len,
                              int adspfd, int usbfd);
 void notify_simulated_call(int usbfd);

@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "config.h"
+#include "call.h"
 #include "devices.h"
 #include "ipc.h"
 #include "logger.h"
@@ -92,6 +93,11 @@ int handle_incoming_voice_message(uint8_t *buf, size_t buf_len) {
   logger(MSG_INFO, "%s: Start\n", __func__);
 
   switch (get_qmi_message_id(buf, buf_len)) {
+  case VO_SVC_CALL_STATUS:
+    // logger(MSG_INFO, "%s: Handling internal call status indication\n",
+    //        __func__);
+    handle_voice_service_call_status(FROM_DSP, buf, buf_len, -1, -1);
+    break;
   default:
     logger(MSG_INFO, "%s: Unhandled message for the Voice Service: %.4x\n",
            __func__, get_qmi_message_id(buf, buf_len));

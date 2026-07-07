@@ -543,6 +543,7 @@ void handle_call_pkt(uint8_t *pkt, int sz,
   } else if (offset > 0) {
     struct call_status_meta *meta;
     meta = (struct call_status_meta *)(pkt + offset);
+    uint8_t previous_call_state = audio_runtime_state.calls[meta->call_id].state;
     calls_active = meta->num_instances;
     audio_runtime_state.calls[meta->call_id].direction = meta->call_direction;
     audio_runtime_state.calls[meta->call_id].state = meta->call_state;
@@ -613,7 +614,12 @@ void handle_call_pkt(uint8_t *pkt, int sz,
         no audio. This force-resets audio setup when the call is established,
         so we ensure everything is set-up correctly... but we waste 200ms in
         the process */
-      if (use_external_codec()) {
+      if (previous_call_state != CALL_STATE_ESTABLISHED &&
+          (use_external_codec() ||
+           audio_runtime_state.current_call_state != CALL_STATUS_IDLE)) {
+        logger(MSG_INFO,
+               "%s: Reinitializing audio path after call establishment\n",
+               __func__);
         stop_audio();
       }
       audio_runtime_state.current_active_call_id = meta->call_id;
@@ -661,7 +667,12 @@ void handle_call_pkt(uint8_t *pkt, int sz,
       /* Depending on the call direction/type we might
          end up here with 0 or 1 calls active...) */
       if (calls_active < 2) {
-        stop_audio();
+        if (audio_runtime_state.current_call_state != CALL_STATUS_IDLE) {
+          stop_audio();
+        } else {
+          // logger(MSG_INFO, "%s: Audio path already stopped for hangup\n",
+          //        __func__);
+        }
       }
       audio_runtime_state.is_alerting = 0;
       logger(MSG_INFO, "%s: -->  Disconnecting call... \n", __func__);
@@ -779,6 +790,12 @@ int stop_audio() {
 int start_audio(int type) {
   char pcm_device[18];
 
+  // logger(MSG_INFO,
+  //        "%s: requested type=%i current=%i output=%i sampling=%i muted=%i\n",
+  //        __func__, type, audio_runtime_state.current_call_state,
+  //        audio_runtime_state.output_device, audio_runtime_state.sampling_rate,
+  //        audio_runtime_state.is_muted);
+
   if (audio_runtime_state.current_call_state != CALL_STATUS_IDLE &&
       type != audio_runtime_state.current_call_state) {
     logger(MSG_WARN, "%s: Switching audio profiles: 0x%.2x --> 0x%.2x\n",
@@ -797,13 +814,19 @@ int start_audio(int type) {
       logger(MSG_ERROR, "error opening mixer! %s:\n", strerror(errno));
       return 0;
     }
+    // logger(MSG_INFO, "%s: Mixer opened: %s\n", __func__, SND_CTL);
   }
 
   if (use_external_codec()) {
+    // logger(MSG_INFO, "%s: External codec detected, using SEC_AUX PCM path\n",
+    //        __func__);
     set_mixer_ctl(mixer, AUX_PCM_MODE, 0);
     set_mixer_ctl(mixer, SEC_AUXPCM_MODE, 0);
     set_mixer_ctl(mixer, AUX_PCM_SAMPLERATE, 1);
   } else {
+    // logger(MSG_INFO,
+    //        "%s: External codec not detected, using internal PCM path\n",
+    //        __func__);
     set_mixer_ctl(mixer, AUX_PCM_MODE, 1);
     set_mixer_ctl(mixer, SEC_AUXPCM_MODE, 1);
     set_mixer_ctl(mixer, AUX_PCM_SAMPLERATE, 0);
@@ -811,6 +834,7 @@ int start_audio(int type) {
 
   switch (audio_runtime_state.output_device) {
   case AUDIO_MODE_I2S:
+    // logger(MSG_INFO, "%s: Configuring I2S call audio path\n", __func__);
     switch (type) {
     case 1:
       logger(MSG_DEBUG, "Call in progress: Circuit Switch\n");
@@ -841,6 +865,7 @@ int start_audio(int type) {
     break;
 
   case AUDIO_MODE_USB: // MODE usb
+    // logger(MSG_INFO, "%s: Configuring USB call audio path\n", __func__);
     switch (type) {
     case 1:
       logger(MSG_DEBUG, "Call in progress: Circuit Switch\n");
@@ -860,19 +885,37 @@ int start_audio(int type) {
       return -EINVAL;
     }
     break;
+  default:
+    logger(MSG_ERROR, "%s: Unknown audio output device %i\n", __func__,
+           audio_runtime_state.output_device);
+    return -EINVAL;
   }
 
+  logger(MSG_INFO, "%s: Opening PCM device %s\n", __func__, pcm_device);
+
   pcm_rx = pcm_open((PCM_IN | PCM_MONO | PCM_MMAP), pcm_device);
+  if (!pcm_rx) {
+    logger(MSG_ERROR, "%s: Error opening RX PCM device %s\n", __func__,
+           pcm_device);
+    return -EINVAL;
+  }
   pcm_rx->channels = 1;
   pcm_rx->flags = PCM_IN | PCM_MONO;
   pcm_rx->format = PCM_FORMAT_S16_LE;
 
   pcm_tx = pcm_open((PCM_OUT | PCM_MONO | PCM_MMAP), pcm_device);
+  if (!pcm_tx) {
+    logger(MSG_ERROR, "%s: Error opening TX PCM device %s\n", __func__,
+           pcm_device);
+    pcm_close(pcm_rx);
+    return -EINVAL;
+  }
   pcm_tx->channels = 1;
   pcm_tx->flags = PCM_OUT | PCM_MONO;
   pcm_tx->format = PCM_FORMAT_S16_LE;
 
-  if (audio_runtime_state.sampling_rate == 1) {
+  if (audio_runtime_state.sampling_rate == 1 ||
+      (audio_runtime_state.sampling_rate == 0 && type == CALL_STATUS_VOLTE)) {
     pcm_rx->rate = 16000;
     pcm_tx->rate = 16000;
   } else if (audio_runtime_state.sampling_rate == 2) {
@@ -915,15 +958,21 @@ int start_audio(int type) {
     pcm_close(pcm_tx);
     return -EINVAL;
   }
+  // logger(MSG_INFO, "%s: TX PCM started on fd %i\n", __func__, pcm_tx->fd);
 
   if (ioctl(pcm_rx->fd, SNDRV_PCM_IOCTL_START) < 0) {
     logger(MSG_ERROR, "PCM ioctl start failed for RX\n");
     pcm_close(pcm_rx);
+    return -EINVAL;
   }
+  // logger(MSG_INFO, "%s: RX PCM started on fd %i\n", __func__, pcm_rx->fd);
 
   if (type == CALL_STATUS_CS || type == CALL_STATUS_VOLTE) {
     audio_runtime_state.current_call_state = type;
   }
+
+  // logger(MSG_INFO, "%s: Audio path ready, current=%i\n", __func__,
+  //        audio_runtime_state.current_call_state);
 
   return 0;
 }

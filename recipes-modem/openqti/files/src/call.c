@@ -759,6 +759,7 @@ uint8_t handle_voice_service_call_status(uint8_t source, void *bytes,
   }
 
   offset = get_tlv_offset_by_id((uint8_t *)bytes, len, TLV_REMOTE_NUMBER);
+  // logger(MSG_DEBUG, "%s: remote party TLV offset=%u\n", __func__, offset);
   if (offset == 0) {
     logger(MSG_ERROR,
            "%s:CRITICAL: Couldn't find the remote party data in the QMI "
@@ -768,6 +769,14 @@ uint8_t handle_voice_service_call_status(uint8_t source, void *bytes,
   }
 
   struct remote_party *rmtparty = (struct remote_party *)(bytes + offset);
+  int call_info_offset = get_tlv_offset_by_id((uint8_t *)bytes, len,
+                                              TLV_CALL_INFO);
+  struct call_status_meta *call_meta = NULL;
+  if (call_info_offset > 0) {
+    call_meta = (struct call_status_meta *)(bytes + call_info_offset);
+  }
+  // logger(MSG_INFO, "%s: remote party TLV size=%i, call instances=%i\n",
+  //        __func__, rmtparty->length, get_num_instances(bytes, len));
   logger(MSG_DEBUG, "Size %i , Call instances: %i\n", rmtparty->length,
          get_num_instances(bytes, len));
   struct remote_party_data *thisnum;
@@ -778,7 +787,13 @@ uint8_t handle_voice_service_call_status(uint8_t source, void *bytes,
       thisnum = (struct remote_party_data *)(bytes + offset + 3);
       memcpy(phone_number, thisnum->phone, thisnum->len);
       mask_phone_number(phone_number, log_phone_number, thisnum->len);
-      logger(MSG_INFO, "%s: Call #%i: %s\n", __func__, i, log_phone_number);
+      if (call_meta) {
+        logger(MSG_INFO,
+               "%s: Call #%i: %s id=%i state=%i type=%i direction=%i mode=%i\n",
+               __func__, i, log_phone_number, thisnum->call_id,
+               call_meta->call_state, call_meta->call_type,
+               call_meta->call_direction, call_meta->call_mode);
+      }
       prev_num_size += thisnum->len + 3;
 
       if (get_num_instances(bytes, len) > 1 &&
@@ -815,7 +830,13 @@ uint8_t handle_voice_service_call_status(uint8_t source, void *bytes,
           (struct remote_party_data *)(bytes + offset + 3 + prev_num_size);
       memcpy(phone_number, thisnum->phone, thisnum->len);
       mask_phone_number(phone_number, log_phone_number, thisnum->len);
-      logger(MSG_INFO, "%s: Call #%i: %s\n", __func__, i, log_phone_number);
+      if (call_meta) {
+        logger(MSG_INFO,
+               "%s: Call #%i: %s id=%i state=%i type=%i direction=%i mode=%i\n",
+               __func__, i, log_phone_number, thisnum->call_id,
+               call_meta->call_state, call_meta->call_type,
+               call_meta->call_direction, call_meta->call_mode);
+      }
       if (callwait_auto_hangup_operation_mode() > 0) {
         proxy_action = PACKET_BYPASS;
       }
@@ -838,6 +859,8 @@ uint8_t handle_voice_service_call_status(uint8_t source, void *bytes,
       logger(MSG_DEBUG, "%s: Internal call\n", __func__);
       proxy_action = PACKET_BYPASS;
     } else {
+      // logger(MSG_INFO, "%s: Forwarding call status to audio handler\n",
+      //        __func__);
       if (get_call_simulation_mode()) {
         logger(MSG_WARN,
                "%s: New call while internally talking, ending simulated call\n",
@@ -853,6 +876,9 @@ uint8_t handle_voice_service_call_status(uint8_t source, void *bytes,
     } else {
       logger(MSG_WARN, "%s: Unknown number %s\n", __func__, log_phone_number);
       memcpy((uint8_t *)phone_number, (uint8_t *)"Unknown", strlen("Unknown"));
+      // logger(MSG_INFO,
+      //        "%s: Forwarding unknown-number call status to audio handler\n",
+      //        __func__);
       handle_call_pkt(bytes, len, phone_number, strlen((char *)phone_number));
     }
   }
