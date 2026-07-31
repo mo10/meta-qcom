@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -77,6 +78,13 @@ int main(int argc, char **argv) {
 
   /* Set initial settings before moving to actual initialization */
   set_initial_config();
+
+  /* 2026-07: A write() to a torn-down SMD/QMI/socket fd (e.g. when the modem
+   * DSP closes a voice/SMD channel after a failed VoLTE call) would otherwise
+   * deliver SIGPIPE with default disposition and kill the whole daemon, taking
+   * the QMI proxy down and making the host lose the modem. Ignore it so those
+   * writes return -EPIPE and hit the existing log-and-continue error paths. */
+  signal(SIGPIPE, SIG_IGN);
 
   /* Reset logtime and set log method to logfile */
   reset_logtime();

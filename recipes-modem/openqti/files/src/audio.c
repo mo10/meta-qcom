@@ -17,6 +17,32 @@ struct mixer *mixer;
 struct pcm *pcm_tx;
 struct pcm *pcm_rx;
 
+/* Close and NULL both voice PCM globals. pcm_close() frees the struct but
+ * cannot NULL our globals; leaving them dangling caused use-after-free and
+ * stranded open fds (permanent EBUSY on the voice PCM until openqti restart). */
+static void close_voice_pcm(void) {
+  if (pcm_rx != NULL) {
+    if (pcm_rx->fd >= 0)
+      pcm_close(pcm_rx);
+    pcm_rx = NULL;
+  }
+  if (pcm_tx != NULL) {
+    if (pcm_tx->fd >= 0)
+      pcm_close(pcm_tx);
+    pcm_tx = NULL;
+  }
+}
+
+/* Single-writer convention: the voice-audio state machine (pcm_rx/pcm_tx, the
+ * call mixers and current_call_state) is only ever driven from the rmnet_proxy
+ * thread — the DSP call-status indication path (handle_call_pkt ->
+ * start_audio()/stop_audio()). No other thread touches these globals during a
+ * call, so no lock is needed. This is the upstream design; it broke only when
+ * the internal QMI-client thread was made a second producer (now log-only, see
+ * voice_client.c). The lone remaining off-thread caller is atfwd's
+ * +RESETAUDPA/+CMUT handling, which is host-initiated and never issued mid-call
+ * under ModemManager+UAC — the same latent condition upstream has always had. */
+
 /*  Audio runtime state:
  *    current_call_state: IDLE / CIRCUITSWITCH / VOLTE
  *    sampling_rate: 8000 / 16000 / 48000
@@ -727,7 +753,8 @@ int set_gain_ctl(struct mixer *mixer, char *name, int type, int value) {
   return 0;
 }
 
-/* Stop mixers and pcm for previously active audio */
+/* Stop mixers and pcm for previously active audio.
+ * Single-writer (rmnet_proxy thread only) -> no lock. */
 int stop_audio() {
 
   audio_runtime_state.current_active_call_id = 0;
@@ -735,14 +762,9 @@ int stop_audio() {
     logger(MSG_ERROR, "%s: No call in progress \n", __func__);
     return 1;
   }
-  if (pcm_tx == NULL || pcm_rx == NULL) {
-    logger(MSG_ERROR, "%s: Invalid PCM, did it fail to open?\n", __func__);
-    return 1;
-  }
-  if (pcm_tx->fd >= 0)
-    pcm_close(pcm_tx);
-  if (pcm_rx->fd >= 0)
-    pcm_close(pcm_rx);
+  /* pcm_close() frees the struct but cannot NULL our globals; use a helper
+   * that also NULLs them to avoid dangling-pointer UAF and stranded fds. */
+  close_voice_pcm();
 
   if (!mixer) {
     logger(MSG_ERROR, "error opening mixer! %s:\n", strerror(errno), __LINE__);
@@ -806,6 +828,11 @@ int start_audio(int type) {
     logger(MSG_INFO, "%s: Not doing anything, already set.\n", __func__);
     return 0;
   }
+
+  /* Reclaim any handles leaked by a previous failed start_audio (e.g. when the
+   * DSP voice session was not up yet). Otherwise re-opening the same exclusive
+   * capture substream returns EBUSY(16) and the leaked fd is unrecoverable. */
+  close_voice_pcm();
 
   if (!mixer) {
     logger(MSG_ERROR, "%s: Error opening mixer!\n", __func__);
@@ -897,6 +924,7 @@ int start_audio(int type) {
   if (!pcm_rx) {
     logger(MSG_ERROR, "%s: Error opening RX PCM device %s\n", __func__,
            pcm_device);
+    close_voice_pcm();
     return -EINVAL;
   }
   pcm_rx->channels = 1;
@@ -907,7 +935,7 @@ int start_audio(int type) {
   if (!pcm_tx) {
     logger(MSG_ERROR, "%s: Error opening TX PCM device %s\n", __func__,
            pcm_device);
-    pcm_close(pcm_rx);
+    close_voice_pcm();
     return -EINVAL;
   }
   pcm_tx->channels = 1;
@@ -929,40 +957,43 @@ int start_audio(int type) {
   logger(MSG_INFO, "Selected sampling rate: RX: %i, TX: %i\n", pcm_rx->rate,
          pcm_tx->rate);
 
+  /* All failure paths below close BOTH handles and NULL the globals via
+   * close_voice_pcm() (was: closed only one side, leaking the other and
+   * leaving current_call_state IDLE so a re-entry self-collided with EBUSY). */
   if (set_params(pcm_rx, PCM_IN)) {
     logger(MSG_ERROR, "Error setting RX Params\n");
-    pcm_close(pcm_rx);
+    close_voice_pcm();
     return -EINVAL;
   }
 
   if (set_params(pcm_tx, PCM_OUT)) {
     logger(MSG_ERROR, "Error setting TX Params\n");
-    pcm_close(pcm_tx);
+    close_voice_pcm();
     return -EINVAL;
   }
 
   if (ioctl(pcm_rx->fd, SNDRV_PCM_IOCTL_PREPARE)) {
     logger(MSG_ERROR, "Error getting RX PCM ready\n");
-    pcm_close(pcm_rx);
+    close_voice_pcm();
     return -EINVAL;
   }
 
   if (ioctl(pcm_tx->fd, SNDRV_PCM_IOCTL_PREPARE)) {
     logger(MSG_ERROR, "Error getting TX PCM ready\n");
-    pcm_close(pcm_tx);
+    close_voice_pcm();
     return -EINVAL;
   }
 
   if (ioctl(pcm_tx->fd, SNDRV_PCM_IOCTL_START) < 0) {
     logger(MSG_ERROR, "PCM ioctl start failed for TX\n");
-    pcm_close(pcm_tx);
+    close_voice_pcm();
     return -EINVAL;
   }
   // logger(MSG_INFO, "%s: TX PCM started on fd %i\n", __func__, pcm_tx->fd);
 
   if (ioctl(pcm_rx->fd, SNDRV_PCM_IOCTL_START) < 0) {
     logger(MSG_ERROR, "PCM ioctl start failed for RX\n");
-    pcm_close(pcm_rx);
+    close_voice_pcm();
     return -EINVAL;
   }
   // logger(MSG_INFO, "%s: RX PCM started on fd %i\n", __func__, pcm_rx->fd);
