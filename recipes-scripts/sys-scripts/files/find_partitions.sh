@@ -27,21 +27,6 @@
 # IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-if [[ -c "/dev/ubi1_0" ]]; then
-    echo "Mounting the baseband firmware partition specified by the bootloader"
-    mount -t ubifs -o ro /dev/ubi1_0 /firmware
-else
-    echo "Bootloader didn't pass the modem partition number, trying to find it"
-    modem_partition_id=`cat /proc/mtd | grep -i modem | sed 's/^mtd//' | awk -F ':' '{print $1}'`
-    if [[ $modem_partition_id -ge 1 ]]; then 
-        echo "Attaching and mounting"
-        ubiattach -m $modem_partition_id -d 1 /dev/ubi_ctrl 
-        mount -t ubifs -o ro /dev/ubi1_0 /firmware
-    else
-        echo "Can't mount the baseband firmware partition!"
-    fi
-fi
-
 # Tell the Hexagon it can boot once the firmware is in place
 if [ -f "/sys/kernel/boot_adsp/boot" ]; then
     echo "Booting ADSP on the downstream kernel"
